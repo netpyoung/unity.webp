@@ -1,0 +1,95 @@
+name: Sign UPM package
+
+# Packs and signs the UPM package with the Unity UPM CLI when a version tag is
+# pushed, then attaches the signed tarball to the GitHub Release for that tag.
+# OpenUPM (trackingMode: githubRelease) publishes that tarball unchanged, so
+# Unity 6.3+ no longer reports the package as unsigned.
+#
+# Required repository secrets (from a Unity service account with package
+# signing permission for the signing organization):
+#   UPM_SERVICE_ACCOUNT_KEY_ID
+#   UPM_SERVICE_ACCOUNT_KEY_SECRET
+#   UPM_ORG_ID
+
+on:
+  push:
+    tags:
+      - "*"
+
+permissions:
+  contents: write
+
+jobs:
+  sign:
+    name: Sign UPM package
+    runs-on: ubuntu-latest
+    env:
+      PACKAGE_DIR: unity_project/Assets/unity.webp
+      DIST_DIR: /tmp/signed-upm-dist
+      UPM_SERVICE_ACCOUNT_KEY_ID: ${{ secrets.UPM_SERVICE_ACCOUNT_KEY_ID }}
+      UPM_SERVICE_ACCOUNT_KEY_SECRET: ${{ secrets.UPM_SERVICE_ACCOUNT_KEY_SECRET }}
+      UPM_ORG_ID: ${{ secrets.UPM_ORG_ID }}
+      TAG: ${{ github.ref_name }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Check the tag matches package.json
+        run: |
+          package_name="$(jq -r '.name' "$PACKAGE_DIR/package.json")"
+          package_version="$(jq -r '.version' "$PACKAGE_DIR/package.json")"
+          printf 'Package: %s@%s, tag: %s\n' "$package_name" "$package_version" "$TAG"
+
+          if [ "$package_version" != "$TAG" ]; then
+            printf 'Tag %s does not match package.json version %s\n' "$TAG" "$package_version" >&2
+            exit 1
+          fi
+
+          echo "PACKAGE_NAME=$package_name" >> "$GITHUB_ENV"
+          echo "PACKAGE_VERSION=$package_version" >> "$GITHUB_ENV"
+
+      - name: Install Unity UPM CLI
+        run: |
+          curl -fsSL https://cdn.packages.unity.com/upm-cli/install.sh -o "$RUNNER_TEMP/install-upm.sh"
+          bash "$RUNNER_TEMP/install-upm.sh"
+          echo "$HOME/.upm/bin" >> "$GITHUB_PATH"
+
+      - name: Pack and sign
+        run: |
+          mkdir -p "$DIST_DIR"
+          upm pack "./$PACKAGE_DIR" --organization-id "$UPM_ORG_ID" --destination "$DIST_DIR"
+
+      - name: Verify the signed tarball
+        run: |
+          shopt -s nullglob
+          archives=("$DIST_DIR"/*.tgz "$DIST_DIR"/*.tar.gz)
+          if [ "${#archives[@]}" -ne 1 ]; then
+            printf 'Expected exactly one package archive, found %s\n' "${#archives[@]}" >&2
+            exit 1
+          fi
+
+          archive="${archives[0]}"
+          tar -tzf "$archive" | grep -qx 'package/package.json'
+          tar -tzf "$archive" | grep -qx 'package/.attestation.p7m'
+
+          packed_version="$(tar -xOzf "$archive" package/package.json | jq -r '.version')"
+          if [ "$packed_version" != "$PACKAGE_VERSION" ]; then
+            printf 'Packed version %s does not match %s\n' "$packed_version" "$PACKAGE_VERSION" >&2
+            exit 1
+          fi
+
+          echo "PACKAGE_ARCHIVE=$archive" >> "$GITHUB_ENV"
+          printf 'Signed %s\n' "$(basename "$archive")"
+
+      # Adds the tarball to the tag's release, creating the release if it does
+      # not exist yet. Assets already on the release (such as the
+      # .unitypackage) are left alone.
+      - name: Attach to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view "$TAG" > /dev/null 2>&1; then
+            gh release create "$TAG" --verify-tag --title "$TAG" --notes ""
+          fi
+          gh release upload "$TAG" "$PACKAGE_ARCHIVE" --clobber
