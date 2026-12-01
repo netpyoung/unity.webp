@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.3.23]
+
+- libwebp version v1.6.0
+- #84 Fix mip count computed from a byte size in CreateWebpTexture2D
+- #86 Sign the UPM package on tag push
+
 ## [0.3.22]
 
 - libwebp version v1.6.0
