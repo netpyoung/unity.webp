@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.3.24]
+
+- libwebp version v1.6.0
+- add dummy tag for OpenUPM registration
+
 ## [0.3.23]
 
 - libwebp version v1.6.0
