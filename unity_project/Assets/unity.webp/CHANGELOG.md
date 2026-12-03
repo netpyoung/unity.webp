@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.3.25]
+
+- libwebp version v1.6.0
+- update optimized macOS's bundle
+
 ## [0.3.24]
 
 - libwebp version v1.6.0
